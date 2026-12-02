@@ -80,3 +80,14 @@ dependencies = [
     "yarl==1.25.1",
     "zstandard==0.25.0",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+addopts = "-v --tb=short"

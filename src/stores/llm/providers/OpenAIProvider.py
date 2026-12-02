@@ -22,7 +22,7 @@ class OpenAiProvider(LLMInterface):
 
         self.client = OpenAI(
             api_key=self.api_key,
-            api_url=self.api_url
+            base_url=self.api_url
         )
 
         self.logger = logging.getLogger(__name__)
@@ -34,34 +34,43 @@ class OpenAiProvider(LLMInterface):
         self.embedding_size = embedding_size
         self.embedding_model_id = model_id
 
-    def generate_txt(self, prompt: str, max_output_token: int = None, chat_history: list[str] = [], temperature: float = None):
+    def generate_txt(self, prompt: str, max_output_token: int = None, chat_history: list[dict] = None, temperature: float = None):
         if not self.client:
             self.logger.error("OpenAI client was not set.")
             return None
         
-        if not self.embedding_model_id:
-            self.logger.error("Embedding model for OpenAI was not set.")
+        if not self.generation_model_id:
+            self.logger.error("Generation model for OpenAI was not set.")
             return None
 
-        max_output_tokens = max_output_token if max_output_token else self.default_input_max_tokens
-        temp = temperature if temperature else self.default_generation_temperature
-
-        chat_history.append(
-            self.construct_prompt(prompt=prompt,role=OpenAIEnums.USER.value)
+        max_output_tokens = (
+            max_output_token
+            if max_output_token is not None
+            else self.default_output_max_tokens
+        )
+        temp = (
+            temperature
+            if temperature is not None
+            else self.default_generation_temperature
         )
 
-        response = self.client.completions.create(
-            model=  self.generation_model_id,
-            messages = chat_history,
-            max_tokens= max_output_tokens,
-            temperature= temp
+        messages = list(chat_history) if chat_history else []
+        messages.append(
+            self.construct_prompt(prompt=prompt, role=OpenAIEnums.USER.value)
+        )
+
+        response = self.client.chat.completions.create(
+            model=self.generation_model_id,
+            messages=messages,
+            max_tokens=max_output_tokens,
+            temperature=temp
         )
 
         if not response or not response.choices or len(response.choices) == 0 or not response.choices[0].message:
             self.logger.error("Error while generate the txt with OpenAI")
             return None
 
-        return response.choices[0].message["content"]
+        return response.choices[0].message.content
 
     def embed_txt(self, txt:str, document_type: DocumentTypeEnum = None):
 
@@ -74,15 +83,15 @@ class OpenAiProvider(LLMInterface):
             return None
 
         response = self.client.embeddings.create(
-            model= self.embedding_model_id,
+            model=self.embedding_model_id,
             input=txt
         )
 
-        if not response or not response.data or len(response.data) == 0 or not response[0].embedding:
+        if not response or not response.data or len(response.data) == 0 or not response.data[0].embedding:
             self.logger.error("Error while embedding the txt with OpenAI")
             return None
 
-        return response[0].embedding
+        return response.data[0].embedding
 
     def construct_prompt(self, prompt:str, role:str):
         return {

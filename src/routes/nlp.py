@@ -16,7 +16,7 @@ nlp_router = APIRouter(
     tags=["NLP"],
 )
 
-@nlp_router.post("/index/{project_Id}")
+@nlp_router.post("/index/{project_id}")
 async def indxe_project(
     project_id: int,
     project_model: ProjectModel = Depends(get_project_model),
@@ -56,7 +56,7 @@ async def indxe_project(
         _ = nlp_controller.ensure_collection_creation()
 
         success, no_documents , no_chunks = await nlp_controller.index_project_documents(
-            documents=documents
+            documents=processed_documents
         )
 
         if success:
@@ -68,12 +68,15 @@ async def indxe_project(
                )
 
         return {
-            "signal": ResponseSignal.PROJECT_CREATION_SUCCESS.value,
+            "signal": ResponseSignal.PROJECT_INDEXED_SUCESSFULLY.value,
             "indexed": success,
             "no_documents": no_documents,
             "no_chunks": no_chunks
         }
             
+
+    except AppException:
+        raise
 
     except Exception as e:
         raise AppException(
@@ -121,6 +124,9 @@ async def question_llm(
         }
             
 
+    except AppException:
+        raise
+
     except Exception as e:
         raise AppException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -163,6 +169,9 @@ async def prompt_llm(
             "content": result,
         }
             
+
+    except AppException:
+        raise
 
     except Exception as e:
         raise AppException(

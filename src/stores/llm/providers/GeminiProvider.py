@@ -54,7 +54,7 @@ class GeminiProvider(LLMInterface):
         max_output_tokens = (
             max_output_token
             if max_output_token is not None
-            else self.default_input_max_tokens
+            else self.default_output_max_tokens
         )
 
         temp = (
@@ -113,7 +113,7 @@ class GeminiProvider(LLMInterface):
         )
        
         if not response or not response.embeddings or len(response.embeddings) == 0 or not response.embeddings[0].values:
-            self.logger.error("Error while embedding the txt with OpenAI")
+            self.logger.error("Error while embedding the txt with Gemini")
             return None
 
         return response.embeddings[0].values
