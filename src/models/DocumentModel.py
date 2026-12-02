@@ -1,7 +1,7 @@
 from .BaseDataModel import BaseDataModel
 
-from models.schemas.schemas import DocumentResponse, DocumentCreate
-from models.database.document import Document
+from .schemas.schemas import DocumentResponse, DocumentCreate
+from .database.document import Document
 from datetime import datetime, UTC
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select,delete,update,Result, func

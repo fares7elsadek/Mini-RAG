@@ -1,4 +1,4 @@
-from helper.config import get_settings,Settings
+from src.helper.config import get_settings, Settings
 from sqlalchemy.ext.asyncio import AsyncSession
 
 class BaseDataModel:

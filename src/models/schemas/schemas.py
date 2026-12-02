@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from models.enums.DataBaseEnum import DocumentTypeEnum
+from ..enums.DataBaseEnum import DocumentTypeEnum
 
 
 

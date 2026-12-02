@@ -1,8 +1,8 @@
 from .BaseDataModel import BaseDataModel
-from models.schemas.schemas import DataChunkCreate,DataChunkResponse
+from .schemas.schemas import DataChunkCreate,DataChunkResponse
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
-from models.database.data_chunk import DataChunk
+from .database.data_chunk import DataChunk
 
 
 class DataChunkModel(BaseDataModel):
