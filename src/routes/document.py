@@ -70,25 +70,21 @@ async def delete_document(
         raise NotFoundException("Document", document_id)
 
     try:
-        # 2. Execute database operations atomically
-        async with db_client.begin():
+        # 2. Execute database operations (commit/rollback handled by get_db)
+        # Delete associated chunks first
+        no_chunks = await datachunk_model.delete_chunks_by_document_id(
+            document_id=document_id
+        )
 
-            # Delete associated chunks first
-            no_chunks = await datachunk_model.delete_chunks_by_document_id(
-                document_id=document_id
-            )
+        # Delete document record
+        deleted = await document_model.delete_document(
+            document_id=document_id
+        )
 
-            # Delete document record
-            deleted = await document_model.delete_document(
-                document_id=document_id
-            )
+        if not deleted:
+            raise NotFoundException("Document", document_id)
 
-            if not deleted:
-                raise NotFoundException("Document", document_id)
-
-        # Transaction committed successfully here.
-
-        # 3. Delete physical file after successful commit
+        # 3. Delete physical file
         try:
             document_deleted = DataController._remove_file(
                 document.document_path

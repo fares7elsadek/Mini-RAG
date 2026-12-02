@@ -115,4 +115,4 @@ class DocumentModel(BaseDataModel):
         
         result = await self.db_client.execute(stmt)
         
-        return result.rowcount > 0
+        return result.rowcount or 0

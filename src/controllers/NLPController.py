@@ -132,12 +132,15 @@ class NLPController(BaseController):
 
         return prompt
 
-    def get_llm_answer(self, user_prompt: str) -> str:
+    def get_llm_answer(self, user_prompt: str) -> str | None:
 
         retrieved_documents = self.search_in_vectordb(
-            txt= user_prompt,
+            txt=user_prompt,
             limit=5
         )
+
+        if not retrieved_documents:
+            return None
 
         chunks = [
             doc.text
@@ -148,6 +151,9 @@ class NLPController(BaseController):
             chunks=chunks,
             question=user_prompt
         )
+
+        if final_prompt is None:
+            return None
 
         llm_answer = self.llm_generation_model_client.generate_txt(
             prompt=final_prompt
