@@ -1,6 +1,6 @@
 from .BaseDataModel import BaseDataModel
-from models.schemas.schemas import ProjectCreate, ProjectResponse
-from models.database.project import Project
+from .schemas.schemas import ProjectCreate, ProjectResponse
+from .database.project import Project
 from datetime import datetime, UTC
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select,delete,update,func

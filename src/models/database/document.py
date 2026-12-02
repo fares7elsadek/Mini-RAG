@@ -11,7 +11,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from models.enums.DataBaseEnum import DocumentTypeEnum
+from ..enums.DataBaseEnum import DocumentTypeEnum
 from .Base import Base
 
 if TYPE_CHECKING:
