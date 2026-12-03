@@ -45,10 +45,6 @@ async def lifespan(app: FastAPI):
             expire_on_commit=False,
         )
 
-        # Create database tables
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-
         # LLM setup
         llm_factory = LLMFactory()
 
