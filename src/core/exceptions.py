@@ -26,7 +26,7 @@ class ValidationException(AppException):
 
     def __init__(self, message: str):
         super().__init__(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             message=message,
         )
 
