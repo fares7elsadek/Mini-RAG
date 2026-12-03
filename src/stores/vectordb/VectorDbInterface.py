@@ -1,63 +1,63 @@
 from abc import ABC, abstractmethod
-from typing import List
+from collections.abc import Sequence
+from typing import Any
+
 from .dtos.RetrievedDocument import RetrievedDocument
+from .dtos.VectorRecord import VectorRecord
+
 
 class VectorDbInterface(ABC):
+    """Backend-agnostic, async vector store contract modeled around logical namespaces."""
 
     @abstractmethod
-    def connect(self):
+    async def connect(self) -> None:
         pass
 
     @abstractmethod
-    def disconnect(self):
+    async def disconnect(self) -> None:
         pass
 
     @abstractmethod
-    def is_collection_existed(self, collection_name: str) -> bool:
+    async def health_check(self) -> bool:
         pass
 
     @abstractmethod
-    def list_all_collections(self)-> List:
+    async def ensure_namespace(self, namespace: str, dimension: int) -> None:
         pass
 
     @abstractmethod
-    def get_collection_info(self, collection_name: str) -> dict:
+    async def namespace_exists(self, namespace: str) -> bool:
         pass
 
     @abstractmethod
-    def delete_collection(self, collection_name: str):
+    async def delete_namespace(self, namespace: str) -> int:
         pass
 
     @abstractmethod
-    def create_collection(self, collection_name: str, embedding_size: int, do_reset: bool = False) -> bool:
+    async def upsert(
+        self,
+        namespace: str,
+        records: Sequence[VectorRecord],
+        batch_size: int = 100,
+    ) -> int:
         pass
 
-
     @abstractmethod
-    def insert_one(self, collection_name: str, text: str, vector: list,
-                    metadata: dict = None,
-                    record_id: str = None) -> bool:
+    async def delete(
+        self,
+        namespace: str,
+        ids: Sequence[str] | None = None,
+        metadata_filter: dict[str, Any] | None = None,
+    ) -> int:
         pass
 
-
     @abstractmethod
-    def insert_many(
-            self,
-            collection_name: str,
-            texts: list[str],
-            vectors: list[list[float]],
-            metadata: list[dict] = None,
-            record_ids: list[str] = None,
-            batch_size: int = 50
-        ) -> bool:
-        pass
-
-
-    @abstractmethod
-    def search_by_vector(
-            self,
-            collection_name: str,
-            vector: list[float],
-            limit: int = 5
-        ) -> list[RetrievedDocument]:
+    async def search(
+        self,
+        namespace: str,
+        query_vector: list[float],
+        top_k: int = 5,
+        metadata_filter: dict[str, Any] | None = None,
+        score_threshold: float | None = None,
+    ) -> list[RetrievedDocument]:
         pass

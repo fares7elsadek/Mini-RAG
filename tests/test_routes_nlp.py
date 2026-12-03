@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -19,8 +19,7 @@ class TestNLPRoutes:
     ):
         mock_proj_model = AsyncMock()
         mock_doc_model = AsyncMock()
-        mock_nlp_ctrl = MagicMock()
-        mock_nlp_ctrl.index_project_documents = AsyncMock()
+        mock_nlp_ctrl = AsyncMock()
 
         app.dependency_overrides[get_project_model] = lambda: mock_proj_model
         app.dependency_overrides[get_document_model] = lambda: mock_doc_model
@@ -59,7 +58,7 @@ class TestNLPRoutes:
             "no_documents": 1,
             "no_chunks": 4,
         }
-        mock_nlp_ctrl.ensure_collection_creation.assert_called_once()
+        mock_nlp_ctrl.ensure_namespace.assert_awaited_once()
         mock_nlp_ctrl.index_project_documents.assert_awaited_once_with(documents=[processed_doc])
 
         # index_project DB update returns False -> 400
@@ -71,7 +70,7 @@ class TestNLPRoutes:
     @pytest.mark.anyio
     async def test_search_project_all_branches(self, async_client, sample_project):
         mock_proj_model = AsyncMock()
-        mock_nlp_ctrl = MagicMock()
+        mock_nlp_ctrl = AsyncMock()
 
         app.dependency_overrides[get_project_model] = lambda: mock_proj_model
         app.dependency_overrides[get_nlp_controller] = lambda: mock_nlp_ctrl
@@ -97,17 +96,33 @@ class TestNLPRoutes:
 
         # Indexed, happy path -> 200
         mock_nlp_ctrl.search_in_vectordb.return_value = [
-            RetrievedDocument(text="Mini-RAG is a template.", score=0.92)
+            RetrievedDocument(
+                id="doc-1",
+                text="Mini-RAG is a template.",
+                score=0.92,
+                metadata={"source": "readme.md"},
+                chunk_id=10,
+                document_id=2,
+            )
         ]
         res_ok = await async_client.post("/api/v1/nlp/search/1", json=payload)
         assert res_ok.status_code == 200
         assert res_ok.json() == {
             "signal": ResponseSignal.PROJECT_SEARCH_SUCCESS.value,
-            "content": [{"text": "Mini-RAG is a template.", "score": 0.92}],
+            "content": [
+                {
+                    "id": "doc-1",
+                    "text": "Mini-RAG is a template.",
+                    "score": 0.92,
+                    "metadata": {"source": "readme.md"},
+                    "chunk_id": 10,
+                    "document_id": 2,
+                }
+            ],
         }
 
         # Exception -> 400
-        mock_nlp_ctrl.search_in_vectordb.side_effect = RuntimeError("qdrant down")
+        mock_nlp_ctrl.search_in_vectordb.side_effect = RuntimeError("vectordb down")
         res_err = await async_client.post("/api/v1/nlp/search/1", json=payload)
         assert res_err.status_code == 400
         assert res_err.json() == {"error": ResponseSignal.PROJECT_SEARCH_FAILED.value}
@@ -115,7 +130,7 @@ class TestNLPRoutes:
     @pytest.mark.anyio
     async def test_prompt_llm_all_branches(self, async_client, sample_project):
         mock_proj_model = AsyncMock()
-        mock_nlp_ctrl = MagicMock()
+        mock_nlp_ctrl = AsyncMock()
 
         app.dependency_overrides[get_project_model] = lambda: mock_proj_model
         app.dependency_overrides[get_nlp_controller] = lambda: mock_nlp_ctrl

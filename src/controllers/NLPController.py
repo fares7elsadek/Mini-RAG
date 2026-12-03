@@ -1,20 +1,26 @@
-from .BaseController import BaseController
-from stores.llm.LLMInterface import LLMInterface
-from stores.vectordb.VectorDbInterface import VectorDbInterface
-from models import DataChunkModel
-from models.database.document import Document
-from models.database.data_chunk import DataChunk
+from typing import Any
 
+from models import DataChunkModel
+from models.database.data_chunk import DataChunk
+from models.database.document import Document
+from stores.llm.LLMInterface import LLMInterface
+from stores.vectordb.dtos.RetrievedDocument import RetrievedDocument
+from stores.vectordb.dtos.VectorRecord import VectorRecord, make_record_id
+from stores.vectordb.VectorDbInterface import VectorDbInterface
+
+from .BaseController import BaseController
 
 
 class NLPController(BaseController):
 
-    def __init__(self, vector_db_client: VectorDbInterface,
-                 llm_embedding_model_client: LLMInterface,
-                 llm_generation_model_client: LLMInterface,
-                 data_chunk_model: DataChunkModel,
-                 project_id:int):
-
+    def __init__(
+        self,
+        vector_db_client: VectorDbInterface,
+        llm_embedding_model_client: LLMInterface,
+        llm_generation_model_client: LLMInterface,
+        data_chunk_model: DataChunkModel,
+        project_id: int,
+    ):
         self.vector_db_client = vector_db_client
         self.llm_embedding_model_client = llm_embedding_model_client
         self.data_chunk_model = data_chunk_model
@@ -46,20 +52,17 @@ class NLPController(BaseController):
             ### Answer:
         """
 
+    def get_namespace(self) -> str:
+        return f"project_{self.project_id}".strip()
 
-    def get_collection_name(self) -> str:
-        return f"collection_{self.project_id}".strip()
-
-
-    def ensure_collection_creation(self):
-        collection_name = self.get_collection_name()
-        if not self.vector_db_client.is_collection_existed(collection_name=collection_name):
-            self.vector_db_client.create_collection(collection_name=collection_name
-                                                    ,embedding_size=self.llm_embedding_model_client.embedding_size)
-
+    async def ensure_namespace(self) -> None:
+        await self.vector_db_client.ensure_namespace(
+            namespace=self.get_namespace(),
+            dimension=self.llm_embedding_model_client.embedding_size,
+        )
 
     async def index_project_documents(self, documents: list[Document]):
-        collection_name = self.get_collection_name()
+        namespace = self.get_namespace()
 
         chunks: list[DataChunk] = []
         for doc in documents:
@@ -67,56 +70,52 @@ class NLPController(BaseController):
             chunks.extend(result)
 
         if len(chunks) == 0:
-            return False,0,0
+            return False, 0, 0
 
-        texts = [
-            chunk.chunk_txt
-            for chunk in chunks
-        ]
+        records: list[VectorRecord] = []
+        for chunk in chunks:
+            vector = self.llm_embedding_model_client.embed_txt(txt=chunk.chunk_txt)
+            records.append(
+                VectorRecord(
+                    id=make_record_id(namespace, chunk.id),
+                    vector=vector,
+                    text=chunk.chunk_txt,
+                    metadata=chunk.chunk_metadata or {},
+                    chunk_id=chunk.id,
+                    document_id=chunk.chunk_document_id,
+                )
+            )
 
-        metadata = [
-            chunk.chunk_metadata
-            for chunk in chunks
-        ]
-
-        vectors = [
-            self.llm_embedding_model_client.embed_txt(txt=txt)
-            for txt in texts
-        ]
-
-        _ = self.vector_db_client.insert_many(collection_name,texts,vectors,metadata)
+        await self.vector_db_client.upsert(namespace=namespace, records=records)
         return True, len(documents), len(chunks)
 
-    
-    def search_in_vectordb(self, txt: str, limit: int):
+    async def search_in_vectordb(
+        self,
+        txt: str,
+        limit: int,
+        metadata_filter: dict[str, Any] | None = None,
+        score_threshold: float | None = None,
+    ) -> list[RetrievedDocument]:
+        await self.ensure_namespace()
+        namespace = self.get_namespace()
 
-        # get collection name
-        self.ensure_collection_creation()
-        collection_name = self.get_collection_name()
+        vector = self.llm_embedding_model_client.embed_txt(txt=txt)
+        if not vector:
+            return []
 
-        # get embedding
-        vector = self.llm_embedding_model_client.embed_txt(
-            txt=txt
+        return await self.vector_db_client.search(
+            namespace=namespace,
+            query_vector=vector,
+            top_k=limit,
+            metadata_filter=metadata_filter,
+            score_threshold=score_threshold,
         )
-
-        if len(vector) == 0:
-            return False
-
-        # search
-        result = self.vector_db_client.search_by_vector(
-            collection_name=collection_name,
-            vector=vector,
-            limit=limit
-        )
-
-        return result
 
     def build_rag_prompt(
         self,
         chunks: list[str],
-        question: str
-    ) -> str:
-
+        question: str,
+    ) -> str | None:
         if not chunks:
             return None
 
@@ -125,38 +124,28 @@ class NLPController(BaseController):
             for index, chunk in enumerate(chunks)
         )
 
-        prompt = self.RAG_PROMPT.format(
+        return self.RAG_PROMPT.format(
             context=context,
-            question=question
+            question=question,
         )
 
-        return prompt
-
-    def get_llm_answer(self, user_prompt: str) -> str | None:
-
-        retrieved_documents = self.search_in_vectordb(
+    async def get_llm_answer(self, user_prompt: str) -> str | None:
+        retrieved_documents = await self.search_in_vectordb(
             txt=user_prompt,
-            limit=5
+            limit=5,
         )
 
         if not retrieved_documents:
             return None
 
-        chunks = [
-            doc.text
-            for doc in retrieved_documents
-        ]
+        chunks = [doc.text for doc in retrieved_documents]
 
         final_prompt = self.build_rag_prompt(
             chunks=chunks,
-            question=user_prompt
+            question=user_prompt,
         )
 
         if final_prompt is None:
             return None
 
-        llm_answer = self.llm_generation_model_client.generate_txt(
-            prompt=final_prompt
-        )
-
-        return llm_answer
+        return self.llm_generation_model_client.generate_txt(prompt=final_prompt)

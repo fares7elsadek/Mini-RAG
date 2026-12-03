@@ -34,7 +34,9 @@ def make_test_settings(**overrides) -> Settings:
         "FILE_DEFAULT_CHUNK_SIZE": 1024,
         "MONGODB_CONNECTION_STRING": "mongodb://localhost:27017",
         "MONGODB_DATABASE_NAME": "test_minirag",
+        "GENERATION_BACKEND_LITERAL": ["OPENAI", "GEMINI"],
         "GENERATION_BACKEND": "OPENAI",
+        "EMBEDDING_BACKEND_LITERAL": ["OPENAI", "GEMINI"],
         "EMBEDDING_BACKEND": "OPENAI",
         "OPENAI_KEY": "test-openai-key",
         "OPENAI_URL": "https://api.openai.com/v1",
@@ -45,8 +47,14 @@ def make_test_settings(**overrides) -> Settings:
         "GENERATE_DEFAULT_MAX_TOKENS": 500,
         "GENERATE_DEFAULT_TEMPERATURE": 0.1,
         "VEC_DB_PATH": "vectordb_test",
+        "VEC_DB_URL": None,
+        "VEC_DB_API_KEY": None,
+        "VEC_DB_DISTANCE_METHOD_LITERAL": ["COSINE", "DOT"],
         "VEC_DB_DISTANCE_METHOD": "COSINE",
+        "VEC_DB_BACKEND_LITERAL": ["PGVECTOR", "QDRANT"],
         "VEC_DB_BACKEND": "QDRANT",
+        "PGVECTOR_INDEX_TYPE_LITERAL": ["hnsw", "ivfflat"],
+        "PGVECTOR_INDEX_TYPE": "hnsw",
         "GEMINI_API_KEY": "test-gemini-key",
         "SQLALCHEMY_DATABASE_CONNECTION": "postgresql+asyncpg://user:pass@localhost:5432/testdb",
     }
@@ -137,12 +145,14 @@ def mock_llm_client() -> MagicMock:
 
 
 @pytest.fixture
-def mock_vectordb_client() -> MagicMock:
-    client = MagicMock(spec=VectorDbInterface)
-    client.is_collection_existed.return_value = False
-    client.create_collection.return_value = True
-    client.insert_many.return_value = True
-    client.search_by_vector.return_value = []
+def mock_vectordb_client() -> AsyncMock:
+    client = AsyncMock(spec=VectorDbInterface)
+    client.health_check.return_value = True
+    client.namespace_exists.return_value = False
+    client.delete_namespace.return_value = 0
+    client.upsert.return_value = 1
+    client.delete.return_value = 0
+    client.search.return_value = []
     return client
 
 

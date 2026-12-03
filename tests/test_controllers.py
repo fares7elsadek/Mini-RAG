@@ -204,55 +204,62 @@ class TestNLPController:
             project_id=42,
         )
 
-    def test_get_collection_name(self, nlp_ctrl):
-        assert nlp_ctrl.get_collection_name() == "collection_42"
+    def test_get_namespace(self, nlp_ctrl):
+        assert nlp_ctrl.get_namespace() == "project_42"
 
-    def test_ensure_collection_creation(self, nlp_ctrl, mock_vectordb_client):
-        mock_vectordb_client.is_collection_existed.return_value = False
-        nlp_ctrl.ensure_collection_creation()
-        mock_vectordb_client.create_collection.assert_called_once_with(
-            collection_name="collection_42",
-            embedding_size=4,
+    @pytest.mark.anyio
+    async def test_ensure_namespace(self, nlp_ctrl, mock_vectordb_client):
+        await nlp_ctrl.ensure_namespace()
+        mock_vectordb_client.ensure_namespace.assert_awaited_once_with(
+            namespace="project_42",
+            dimension=4,
         )
-
-        mock_vectordb_client.create_collection.reset_mock()
-        mock_vectordb_client.is_collection_existed.return_value = True
-        nlp_ctrl.ensure_collection_creation()
-        mock_vectordb_client.create_collection.assert_not_called()
 
     @pytest.mark.anyio
     async def test_index_project_documents_empty_and_happy_path(
         self, nlp_ctrl, sample_document, sample_chunk, mock_llm_client, mock_vectordb_client
     ):
+        from stores.vectordb.dtos.VectorRecord import VectorRecord, make_record_id
+
         nlp_ctrl.data_chunk_model.get_chunks_by_document_id.return_value = []
         assert await nlp_ctrl.index_project_documents([sample_document]) == (False, 0, 0)
-        mock_vectordb_client.insert_many.assert_not_called()
+        mock_vectordb_client.upsert.assert_not_awaited()
 
         nlp_ctrl.data_chunk_model.get_chunks_by_document_id.return_value = [sample_chunk]
         success, no_docs, no_chunks = await nlp_ctrl.index_project_documents([sample_document])
         assert (success, no_docs, no_chunks) == (True, 1, 1)
         mock_llm_client.embed_txt.assert_called_once_with(txt=sample_chunk.chunk_txt)
-        mock_vectordb_client.insert_many.assert_called_once_with(
-            "collection_42",
-            [sample_chunk.chunk_txt],
-            [[0.1, 0.2, 0.3, 0.4]],
-            [sample_chunk.chunk_metadata],
+
+        expected_record = VectorRecord(
+            id=make_record_id("project_42", sample_chunk.id),
+            vector=[0.1, 0.2, 0.3, 0.4],
+            text=sample_chunk.chunk_txt,
+            metadata=sample_chunk.chunk_metadata,
+            chunk_id=sample_chunk.id,
+            document_id=sample_chunk.chunk_document_id,
+        )
+        mock_vectordb_client.upsert.assert_awaited_once_with(
+            namespace="project_42",
+            records=[expected_record],
         )
 
-    def test_search_in_vectordb(self, nlp_ctrl, mock_llm_client, mock_vectordb_client):
+    @pytest.mark.anyio
+    async def test_search_in_vectordb(self, nlp_ctrl, mock_llm_client, mock_vectordb_client):
         mock_llm_client.embed_txt.return_value = []
-        assert nlp_ctrl.search_in_vectordb("query", limit=3) is False
+        assert await nlp_ctrl.search_in_vectordb("query", limit=3) == []
 
         mock_llm_client.embed_txt.return_value = [0.5, 0.5, 0.5, 0.5]
-        expected = [RetrievedDocument(text="hit", score=0.9)]
-        mock_vectordb_client.search_by_vector.return_value = expected
+        expected = [RetrievedDocument(id="rec-1", text="hit", score=0.9)]
+        mock_vectordb_client.search.return_value = expected
 
-        res = nlp_ctrl.search_in_vectordb("query", limit=3)
+        res = await nlp_ctrl.search_in_vectordb("query", limit=3)
         assert res == expected
-        mock_vectordb_client.search_by_vector.assert_called_once_with(
-            collection_name="collection_42",
-            vector=[0.5, 0.5, 0.5, 0.5],
-            limit=3,
+        mock_vectordb_client.search.assert_awaited_once_with(
+            namespace="project_42",
+            query_vector=[0.5, 0.5, 0.5, 0.5],
+            top_k=3,
+            metadata_filter=None,
+            score_threshold=None,
         )
 
     def test_build_rag_prompt(self, nlp_ctrl):
@@ -263,18 +270,23 @@ class TestNLPController:
         assert "[Chunk 2]\nSecond fact" in prompt
         assert "What happened?" in prompt
 
-    def test_get_llm_answer_happy_and_empty_retrieval(
+    @pytest.mark.anyio
+    async def test_get_llm_answer_happy_and_empty_retrieval(
         self, nlp_ctrl, mock_vectordb_client, mock_llm_client
     ):
         # No retrieved docs -> returns None without calling generation
-        mock_vectordb_client.search_by_vector.return_value = []
-        assert nlp_ctrl.get_llm_answer("What is RAG?") is None
+        mock_vectordb_client.search.return_value = []
+        assert await nlp_ctrl.get_llm_answer("What is RAG?") is None
         mock_llm_client.generate_txt.assert_not_called()
 
         # Happy path
-        mock_vectordb_client.search_by_vector.return_value = [
-            RetrievedDocument(text="RAG stands for Retrieval-Augmented Generation.", score=0.98)
+        mock_vectordb_client.search.return_value = [
+            RetrievedDocument(
+                id="rec-2",
+                text="RAG stands for Retrieval-Augmented Generation.",
+                score=0.98,
+            )
         ]
-        answer = nlp_ctrl.get_llm_answer("What is RAG?")
+        answer = await nlp_ctrl.get_llm_answer("What is RAG?")
         assert answer == "Generated answer from context."
         mock_llm_client.generate_txt.assert_called_once()

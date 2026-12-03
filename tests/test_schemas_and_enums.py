@@ -158,13 +158,38 @@ class TestRouteSchemasAndDTOs:
         assert q.prompt == "Explain embeddings"
 
     def test_retrieved_document_dto(self):
-        doc = RetrievedDocument(text="chunk body", score=0.95)
+        from stores.vectordb.dtos.VectorRecord import VectorRecord, make_record_id
+
+        doc = RetrievedDocument(
+            id="rec-1",
+            text="chunk body",
+            score=0.95,
+            metadata={"source": "a.txt"},
+            chunk_id=10,
+            document_id=2,
+        )
+        assert doc.id == "rec-1"
         assert doc.text == "chunk body"
         assert doc.score == pytest.approx(0.95)
+        assert doc.metadata == {"source": "a.txt"}
+        assert doc.chunk_id == 10
+        assert doc.document_id == 2
+
+        rid1 = make_record_id("project_1", 10)
+        rid2 = make_record_id("project_1", 10)
+        rid3 = make_record_id("project_2", 10)
+        assert rid1 == rid2
+        assert rid1 != rid3
+
+        rec = VectorRecord(id=rid1, vector=[0.1, 0.2], text="hello")
+        assert rec.metadata == {}
+        assert rec.chunk_id is None
 
 
 class TestEnums:
     def test_enum_values(self):
+        from stores.vectordb.VectorDBEnum import PgVectorIndexType
+
         assert DataBaseEnum.PROJECT_COLLECTION.value == "projects"
         assert DocumentTypeEnum.PDF.value == "pdf"
         assert DocumentTypeEnum.TXT.value == "txt"
@@ -176,5 +201,8 @@ class TestEnums:
         assert OpenAIEnums.USER.value == "user"
         assert GeminiEnums.MODEL.value == "model"
         assert VectorDbEnums.QDRANT.value == "QDRANT"
+        assert VectorDbEnums.PGVECTOR.value == "PGVECTOR"
         assert DistanceMethodEnums.COSINE.value == "cosine"
         assert DistanceMethodEnums.DOT.value == "dot"
+        assert PgVectorIndexType.HNSW.value == "hnsw"
+        assert PgVectorIndexType.IVFFLAT.value == "ivfflat"

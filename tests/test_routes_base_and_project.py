@@ -9,6 +9,7 @@ from core.dependencies import (
     get_document_model,
     get_project_controller,
     get_project_model,
+    get_vecdb,
 )
 from models import ResponseSignal
 
@@ -85,7 +86,7 @@ class TestProjectRoutes:
 
     @pytest.mark.anyio
     async def test_delete_project_success_not_found_and_db_error(
-        self, async_client, sample_document
+        self, async_client, sample_document, mock_vectordb_client
     ):
         mock_project_model = AsyncMock()
         mock_doc_model = AsyncMock()
@@ -99,6 +100,7 @@ class TestProjectRoutes:
         app.dependency_overrides[get_project_model] = lambda: mock_project_model
         app.dependency_overrides[get_document_model] = lambda: mock_doc_model
         app.dependency_overrides[get_datachunk_model] = lambda: mock_chunk_model
+        app.dependency_overrides[get_vecdb] = lambda: mock_vectordb_client
 
         with patch("routes.project.DataController._remove_file", return_value=True) as mock_rm:
             res = await async_client.delete("/api/v1/project", params={"project_id": 1})
@@ -109,6 +111,7 @@ class TestProjectRoutes:
                 "no_documents": 1,
                 "no_chunks": 3,
             }
+            mock_vectordb_client.delete_namespace.assert_awaited_once_with("project_1")
             mock_rm.assert_called_once_with(sample_document.document_path)
 
         # Project not found
