@@ -53,6 +53,13 @@ class Settings(BaseSettings):
     SQLALCHEMY_DATABASE_CONNECTION: str
 
 
+    PGVECTOR_INDEX_TYPE_LITERAL: list[str] = None
+    PGVECTOR_INDEX_TYPE: str
+
+    PGVECTOR_DISTANCE_METHOD_LITERAL: list[str] = None
+    PGVECTOR_DISTANCE_METHOD: str
+
+
 @lru_cache()
 def get_settings() -> Settings:
     return Settings()
