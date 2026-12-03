@@ -27,4 +27,4 @@ class LLMFactory():
                     temperature=self.config.GENERATE_DEFAULT_TEMPERATURE
                 )
             case _:
-                return None
+                raise Exception(f"The app does not support '{provider}' LLM provider.")

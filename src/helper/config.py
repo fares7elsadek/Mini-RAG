@@ -26,8 +26,9 @@ class Settings(BaseSettings):
 
     MONGODB_CONNECTION_STRING: str
     MONGODB_DATABASE_NAME: str
-
+    GENERATION_BACKEND_LITERAL: list[str] = None
     GENERATION_BACKEND: str
+    EMBEDDING_BACKEND_LITERAL: list[str] = None
     EMBEDDING_BACKEND: str
 
     OPENAI_KEY: str | None = None
@@ -42,7 +43,9 @@ class Settings(BaseSettings):
     GENERATE_DEFAULT_TEMPERATURE: float | None = None
 
     VEC_DB_PATH: str
+    VEC_DB_DISTANCE_METHOD_LITERAL: list[str] = None
     VEC_DB_DISTANCE_METHOD: str
+    VEC_DB_BACKEND_LITERAL: list[str] = None
     VEC_DB_BACKEND: str
 
     GEMINI_API_KEY: str

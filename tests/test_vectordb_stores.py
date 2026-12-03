@@ -11,7 +11,7 @@ from tests.conftest import make_test_settings
 
 
 class TestVectorDbFactory:
-    def test_create_qdrant_cosine_dot_and_unknown(self, tmp_path, monkeypatch):
+    def test_create_qdrant_cosine_and_dot(self, tmp_path, monkeypatch):
         settings_cosine = make_test_settings(VEC_DB_DISTANCE_METHOD="COSINE", VEC_DB_PATH="qdb")
         monkeypatch.setattr("stores.vectordb.VectorDbFactory.get_settings", lambda: settings_cosine)
         monkeypatch.setattr("controllers.BaseController.BaseController.get_database_path", lambda self, n: str(tmp_path))
@@ -20,12 +20,42 @@ class TestVectorDbFactory:
         provider = factory.create(VectorDbEnums.QDRANT.value)
         assert isinstance(provider, QDrantDbProvider)
         assert provider.distance_method == models.Distance.COSINE
-        assert factory.create("UNKNOWN_DB") is None
 
         settings_dot = make_test_settings(VEC_DB_DISTANCE_METHOD="DOT", VEC_DB_PATH="qdb")
         monkeypatch.setattr("stores.vectordb.VectorDbFactory.get_settings", lambda: settings_dot)
         dot_provider = VectorDbFactory().create(VectorDbEnums.QDRANT.value)
         assert dot_provider.distance_method == models.Distance.DOT
+
+    @pytest.mark.parametrize("unsupported_provider", ["UNKNOWN_DB", "PINECONE", "", None, "qdrant"])
+    def test_create_unsupported_provider_raises_exception(self, unsupported_provider):
+        factory = VectorDbFactory()
+
+        with (
+            patch("stores.vectordb.VectorDbFactory.QDrantDbProvider") as mock_qdrant_provider,
+            patch.object(factory.base_controller, "get_database_path") as mock_get_db_path,
+        ):
+            with pytest.raises(
+                Exception,
+                match=f"The app does not support '{unsupported_provider}' provider\\.",
+            ):
+                factory.create(unsupported_provider)
+
+            mock_get_db_path.assert_not_called()
+            mock_qdrant_provider.assert_not_called()
+
+    @pytest.mark.parametrize("unsupported_distance", ["EUCLIDEAN", "", "cosine"])
+    def test_init_unsupported_distance_method_raises_exception(self, monkeypatch, unsupported_distance):
+        settings_invalid = make_test_settings(VEC_DB_DISTANCE_METHOD=unsupported_distance)
+        monkeypatch.setattr("stores.vectordb.VectorDbFactory.get_settings", lambda: settings_invalid)
+
+        with patch("stores.vectordb.VectorDbFactory.BaseController") as mock_base_controller:
+            with pytest.raises(
+                Exception,
+                match=f"The app does not support '{unsupported_distance}' distance method\\.",
+            ):
+                VectorDbFactory()
+
+            mock_base_controller.assert_not_called()
 
 
 class TestQDrantDbProvider:

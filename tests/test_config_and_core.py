@@ -207,3 +207,58 @@ class TestAppAndLifespan:
 
             mock_vecdb.disconnect.assert_called_once()
             mock_engine.dispose.assert_awaited_once()
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        "setting_overrides,expected_error",
+        [
+            (
+                {"GENERATION_BACKEND": "UNSUPPORTED_LLM"},
+                "The app does not support 'UNSUPPORTED_LLM' LLM provider\\.",
+            ),
+            (
+                {"EMBEDDING_BACKEND": "UNSUPPORTED_EMBED"},
+                "The app does not support 'UNSUPPORTED_EMBED' LLM provider\\.",
+            ),
+            (
+                {"VEC_DB_BACKEND": "UNSUPPORTED_VECDB"},
+                "The app does not support 'UNSUPPORTED_VECDB' provider\\.",
+            ),
+        ],
+    )
+    async def test_lifespan_aborts_on_unsupported_provider(
+        self, monkeypatch, setting_overrides, expected_error
+    ):
+        test_app = FastAPI()
+        bad_settings = make_test_settings(**setting_overrides)
+        monkeypatch.setattr("stores.llm.LLMFactory.get_settings", lambda: bad_settings)
+        monkeypatch.setattr("stores.vectordb.VectorDbFactory.get_settings", lambda: bad_settings)
+
+        mock_conn = AsyncMock()
+        mock_conn.run_sync = AsyncMock()
+
+        @asynccontextmanager
+        async def fake_begin():
+            yield mock_conn
+
+        mock_engine = MagicMock()
+        mock_engine.begin = fake_begin
+        mock_engine.dispose = AsyncMock()
+
+        entered_body = False
+
+        with (
+            patch("app.get_settings", return_value=bad_settings),
+            patch("app.setup_logging"),
+            patch("app.create_async_engine", return_value=mock_engine),
+            patch("app.async_sessionmaker", return_value="sessionmaker_sentinel"),
+            patch("stores.llm.providers.OpenAIProvider.OpenAI"),
+            patch("stores.llm.providers.GeminiProvider.genai.Client"),
+        ):
+            with pytest.raises(Exception, match=expected_error):
+                async with lifespan(test_app):
+                    entered_body = True
+
+        assert entered_body is False
+        assert not hasattr(test_app, "vectordb_client")
+        mock_engine.dispose.assert_awaited_once()

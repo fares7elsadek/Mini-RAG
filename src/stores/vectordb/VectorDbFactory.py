@@ -17,7 +17,7 @@ class VectorDbFactory():
             case "DOT":
                 self.distance_method = DistanceMethodEnums.DOT
             case _:
-                pass
+                raise Exception(f"The app does not support '{self.config.VEC_DB_DISTANCE_METHOD}' distance method.")
 
         self.base_controller = BaseController()
 
@@ -30,4 +30,4 @@ class VectorDbFactory():
                     distance_method=self.distance_method
                 )
             case _:
-                return None
+                raise Exception(f"The app does not support '{provider}' provider.")

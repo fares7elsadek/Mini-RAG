@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
 from google.genai import types
 
 from stores.llm.LLMEnum import GeminiEnums, LLMEnums, OpenAIEnums
@@ -10,7 +11,7 @@ from stores.llm.providers.OpenAIProvider import OpenAiProvider
 
 
 class TestLLMFactory:
-    def test_create_openai_gemini_and_unknown(self):
+    def test_create_openai_and_gemini(self):
         with (
             patch("stores.llm.providers.OpenAIProvider.OpenAI") as mock_openai,
             patch("stores.llm.providers.GeminiProvider.genai.Client") as mock_genai,
@@ -25,7 +26,22 @@ class TestLLMFactory:
             assert isinstance(gemini_provider, GeminiProvider)
             mock_genai.assert_called_once()
 
-            assert factory.create("UNKNOWN") is None
+    @pytest.mark.parametrize("unsupported_provider", ["UNKNOWN", "ANTHROPIC", "", None, "openai"])
+    def test_create_unsupported_provider_raises_exception(self, unsupported_provider):
+        with (
+            patch("stores.llm.LLMFactory.OpenAiProvider") as mock_openai_provider,
+            patch("stores.llm.LLMFactory.GeminiProvider") as mock_gemini_provider,
+        ):
+            factory = LLMFactory()
+
+            with pytest.raises(
+                Exception,
+                match=f"The app does not support '{unsupported_provider}' LLM provider\\.",
+            ):
+                factory.create(unsupported_provider)
+
+            mock_openai_provider.assert_not_called()
+            mock_gemini_provider.assert_not_called()
 
 
 class TestOpenAiProvider:
