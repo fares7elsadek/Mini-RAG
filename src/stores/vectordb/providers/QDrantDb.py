@@ -1,17 +1,31 @@
-from ..VectorDbInterface import VectorDbInterface
-from typing import List
+from collections.abc import Sequence
 import logging
-from ..VectorDBEnum import DistanceMethodEnums
-from qdrant_client import QdrantClient, models
+from typing import Any
+
+from qdrant_client import AsyncQdrantClient, models
+
 from ..dtos.RetrievedDocument import RetrievedDocument
-from uuid import uuid4
+from ..dtos.VectorRecord import VectorRecord
+from ..exceptions import VectorStoreError
+from ..VectorDBEnum import DistanceMethodEnums
+from ..VectorDbInterface import VectorDbInterface
+
 
 class QDrantDbProvider(VectorDbInterface):
+    """Async Qdrant implementation of VectorDbInterface."""
 
-    def __init__(self, db_path: str, distance_method: DistanceMethodEnums = DistanceMethodEnums.COSINE):
-        self.client: QdrantClient = None
+    def __init__(
+        self,
+        db_path: str | None = None,
+        distance_method: DistanceMethodEnums = DistanceMethodEnums.COSINE,
+        url: str | None = None,
+        api_key: str | None = None,
+    ):
+        self.client: AsyncQdrantClient | None = None
         self.db_path = db_path
-        self.distance_method = None
+        self.url = url
+        self.api_key = api_key
+        self.logger = logging.getLogger(__name__)
 
         match distance_method:
             case DistanceMethodEnums.COSINE:
@@ -19,163 +33,213 @@ class QDrantDbProvider(VectorDbInterface):
             case DistanceMethodEnums.DOT:
                 self.distance_method = models.Distance.DOT
             case _:
-                pass
+                raise VectorStoreError(
+                    f"Unsupported distance method for Qdrant: '{distance_method}'."
+                )
 
-        self.logger = logging.getLogger(__name__)
-    
-    def connect(self):
-        self.client = QdrantClient(path=self.db_path)
+    @staticmethod
+    def _collection_name(namespace: str) -> str:
+        return f"ns_{namespace}"
 
-    def disconnect(self):
-        self.client = None
+    def _require_client(self) -> AsyncQdrantClient:
+        if self.client is None:
+            raise VectorStoreError("Qdrant client is not connected. Call connect() first.")
+        return self.client
 
-    def is_collection_existed(self, collection_name: str) -> bool:
-        return self.client.collection_exists(collection_name=collection_name)
+    @staticmethod
+    def _build_metadata_filter(metadata_filter: dict[str, Any] | None) -> models.Filter | None:
+        if not metadata_filter:
+            return None
+        conditions = [
+            models.FieldCondition(
+                key=f"metadata.{key}",
+                match=models.MatchValue(value=value),
+            )
+            for key, value in metadata_filter.items()
+        ]
+        return models.Filter(must=conditions)
 
-    def list_all_collections(self)-> List:
-        return self.client.get_collections()
+    async def connect(self) -> None:
+        if self.url:
+            self.client = AsyncQdrantClient(url=self.url, api_key=self.api_key)
+        elif self.db_path == ":memory:":
+            self.client = AsyncQdrantClient(":memory:")
+        elif self.db_path:
+            self.client = AsyncQdrantClient(path=self.db_path)
+        else:
+            raise VectorStoreError("QDrantDbProvider requires either 'url' or 'db_path'.")
 
-    def get_collection_info(self, collection_name: str) -> dict:
-        return self.client.get_collection(collection_name=collection_name)
+    async def disconnect(self) -> None:
+        if self.client is not None:
+            await self.client.close()
+            self.client = None
 
-    def delete_collection(self, collection_name: str):
-        if self.is_collection_existed(collection_name=collection_name):
-            self.client.delete_collection(collection_name=collection_name)
+    async def health_check(self) -> bool:
+        if self.client is None:
+            return False
+        try:
+            await self.client.get_collections()
+            return True
+        except Exception:
+            self.logger.exception("Qdrant health check failed.")
+            return False
 
-    def create_collection(self, collection_name: str, embedding_size: int, do_reset: bool = False) -> bool:
-        if do_reset:
-            _ = self.delete_collection(collection_name=collection_name)
+    async def ensure_namespace(self, namespace: str, dimension: int) -> None:
+        if dimension <= 0:
+            raise VectorStoreError("Embedding dimension must be greater than zero.")
 
-        if not self.is_collection_existed(collection_name=collection_name):
-            _ = self.client.create_collection(
+        client = self._require_client()
+        collection_name = self._collection_name(namespace)
+
+        if not await client.collection_exists(collection_name=collection_name):
+            await client.create_collection(
                 collection_name=collection_name,
                 vectors_config=models.VectorParams(
-                    size=embedding_size,
+                    size=dimension,
                     distance=self.distance_method,
-                )
+                ),
+            )
+            return
+
+        info = await client.get_collection(collection_name=collection_name)
+        vectors_cfg = info.config.params.vectors
+        existing_dim = getattr(vectors_cfg, "size", None)
+        if existing_dim is not None and existing_dim != dimension:
+            raise VectorStoreError(
+                f"Dimension mismatch on Qdrant collection '{collection_name}': "
+                f"collection has {existing_dim}, but model requires {dimension}."
             )
 
-            return True
-
-        return False
-
-
-    def insert_one(
-        self,
-        collection_name: str,
-        text: str,
-        vector: list[float],
-        metadata: dict = None,
-        record_id: str = None
-    ) -> bool:
-
-        if not self.is_collection_existed(collection_name=collection_name):
-            self.logger.error("Collection does not exist.")
-            return False
-
-        point = models.PointStruct(
-            id= record_id or str(uuid4()),
-            vector=vector,
-            payload={
-                "text": text,
-                "metadata": metadata or {}
-            }
+    async def namespace_exists(self, namespace: str) -> bool:
+        client = self._require_client()
+        return await client.collection_exists(
+            collection_name=self._collection_name(namespace)
         )
 
-        self.client.upsert(
-            collection_name=collection_name,
-            points=[point]
-        )
+    async def delete_namespace(self, namespace: str) -> int:
+        client = self._require_client()
+        collection_name = self._collection_name(namespace)
+        if not await client.collection_exists(collection_name=collection_name):
+            return 0
 
-        return True
+        count_resp = await client.count(collection_name=collection_name, exact=True)
+        await client.delete_collection(collection_name=collection_name)
+        return int(count_resp.count)
 
-
-    def insert_many(
+    async def upsert(
         self,
-        collection_name: str,
-        texts: list[str],
-        vectors: list[list[float]],
-        metadata: list[dict] = None,
-        record_ids: list[str] = None,
-        batch_size: int = 50
-    ) -> bool:
-
-        if not self.is_collection_existed(collection_name=collection_name):
-            self.logger.error("Collection does not exist.")
-            return False
-
-        # Validate inputs
-        if len(texts) != len(vectors):
-            self.logger.error("Texts and vectors must have the same length.")
-            return False
-
-        if metadata is not None and len(metadata) != len(texts):
-            self.logger.error("Metadata and texts must have the same length.")
-            return False
-
-        if record_ids is not None and len(record_ids) != len(texts):
-            self.logger.error("Record IDs and texts must have the same length.")
-            return False
-
+        namespace: str,
+        records: Sequence[VectorRecord],
+        batch_size: int = 100,
+    ) -> int:
         if batch_size <= 0:
-            self.logger.error("Batch size must be greater than zero.")
-            return False
+            raise VectorStoreError("batch_size must be greater than zero.")
+        if not records:
+            return 0
 
-        for i in range(0, len(texts), batch_size):
+        client = self._require_client()
+        collection_name = self._collection_name(namespace)
+        if not await client.collection_exists(collection_name=collection_name):
+            raise VectorStoreError(
+                f"Namespace '{namespace}' does not exist. Call ensure_namespace() first."
+            )
 
-            end = i + batch_size
-
+        for i in range(0, len(records), batch_size):
+            batch = records[i : i + batch_size]
             points = [
                 models.PointStruct(
-                    id=(
-                        record_ids[j]
-                        if record_ids is not None and record_ids[j]
-                        else str(uuid4())
-                    ),
-                    vector=vectors[j],
+                    id=record.id,
+                    vector=record.vector,
                     payload={
-                        "text": texts[j],
-                        "metadata": (
-                            metadata[j] if metadata is not None and metadata[j] is not None
-                            else {}
-                        )
-                    }
+                        "text": record.text,
+                        "metadata": record.metadata or {},
+                        "chunk_id": record.chunk_id,
+                        "document_id": record.document_id,
+                    },
                 )
-                for j in range(i, min(end, len(texts)))
+                for record in batch
             ]
-
-            self.client.upsert(
+            await client.upsert(
                 collection_name=collection_name,
-                points=points
+                points=points,
             )
 
-        return True
+        return len(records)
 
-
-    def search_by_vector(
+    async def delete(
         self,
-        collection_name: str,
-        vector: list[float],
-        limit: int = 5
-    ) -> list[RetrievedDocument]:
-        if not self.is_collection_existed(collection_name=collection_name):
-            self.logger.error("Collection does not exist.")
-            return False
+        namespace: str,
+        ids: Sequence[str] | None = None,
+        metadata_filter: dict[str, Any] | None = None,
+    ) -> int:
+        if not ids and not metadata_filter:
+            raise VectorStoreError("Must provide 'ids' or 'metadata_filter' to delete records.")
 
-        results = self.client.query_points(
+        client = self._require_client()
+        collection_name = self._collection_name(namespace)
+        if not await client.collection_exists(collection_name=collection_name):
+            return 0
+
+        before = (await client.count(collection_name=collection_name, exact=True)).count
+
+        if ids and metadata_filter:
+            meta_filter = self._build_metadata_filter(metadata_filter)
+            combined_must = [
+                models.HasIdCondition(has_id=list(ids)),
+                *(meta_filter.must if meta_filter and meta_filter.must else []),
+            ]
+            selector = models.FilterSelector(filter=models.Filter(must=combined_must))
+        elif ids:
+            selector = models.PointIdsList(points=list(ids))
+        else:
+            selector = models.FilterSelector(
+                filter=self._build_metadata_filter(metadata_filter)
+            )
+
+        await client.delete(
             collection_name=collection_name,
-            query=vector,
-            limit=limit,
+            points_selector=selector,
+        )
+
+        after = (await client.count(collection_name=collection_name, exact=True)).count
+        return max(0, int(before) - int(after))
+
+    async def search(
+        self,
+        namespace: str,
+        query_vector: list[float],
+        top_k: int = 5,
+        metadata_filter: dict[str, Any] | None = None,
+        score_threshold: float | None = None,
+    ) -> list[RetrievedDocument]:
+        if top_k <= 0:
+            raise VectorStoreError("top_k must be greater than zero.")
+        if not query_vector:
+            raise VectorStoreError("query_vector must not be empty.")
+
+        client = self._require_client()
+        collection_name = self._collection_name(namespace)
+        if not await client.collection_exists(collection_name=collection_name):
+            return []
+
+        results = await client.query_points(
+            collection_name=collection_name,
+            query=query_vector,
+            limit=top_k,
+            query_filter=self._build_metadata_filter(metadata_filter),
+            score_threshold=score_threshold,
             with_payload=True,
-            with_vectors=False
+            with_vectors=False,
         )
 
         return [
             RetrievedDocument(
-                text=point.payload.get("text"),
-                score=point.score
+                id=str(point.id),
+                text=(point.payload or {}).get("text", ""),
+                score=float(point.score),
+                metadata=(point.payload or {}).get("metadata") or {},
+                chunk_id=(point.payload or {}).get("chunk_id"),
+                document_id=(point.payload or {}).get("document_id"),
             )
             for point in results.points
         ]
-
-        

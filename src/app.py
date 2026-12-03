@@ -1,21 +1,20 @@
-
 import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import (
-    create_async_engine,
-    async_sessionmaker,
     AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
 )
-from routes import base, data, project, document,nlp
-from helper.config import get_settings, Settings
+
 from core.exceptions import AppException, app_exception_handler
 from core.logging_config import setup_logging
+from helper.config import Settings, get_settings
+from routes import base, data, document, nlp, project
 from stores.llm.LLMFactory import LLMFactory
 from stores.vectordb.VectorDbFactory import VectorDbFactory
-from models.database.Base import Base
 
 
 logger = logging.getLogger(__name__)
@@ -67,11 +66,12 @@ async def lifespan(app: FastAPI):
         vectordb_factory = VectorDbFactory()
 
         vectordb_client = vectordb_factory.create(
-            provider=settings.VEC_DB_BACKEND
+            provider=settings.VEC_DB_BACKEND,
+            engine=engine,
         )
 
+        await vectordb_client.connect()
         app.vectordb_client = vectordb_client
-        vectordb_client.connect()
 
         logger.info("Application startup completed successfully.")
 
@@ -82,7 +82,7 @@ async def lifespan(app: FastAPI):
 
         if vectordb_client is not None:
             try:
-                vectordb_client.disconnect()
+                await vectordb_client.disconnect()
             except Exception:
                 logger.exception("Failed to disconnect VectorDB.")
 
@@ -90,10 +90,6 @@ async def lifespan(app: FastAPI):
             await engine.dispose()
 
         logger.info("Application shutdown completed.")
-
-
-
-
 
 
 app = FastAPI(
@@ -109,11 +105,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
-
 app.add_exception_handler(AppException, app_exception_handler)
-
-
 
 app.include_router(base.base_router)
 app.include_router(data.data_router)

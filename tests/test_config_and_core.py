@@ -161,15 +161,7 @@ class TestAppAndLifespan:
     async def test_lifespan_startup_and_shutdown(self, test_settings):
         test_app = FastAPI()
 
-        mock_conn = AsyncMock()
-        mock_conn.run_sync = AsyncMock()
-
-        @asynccontextmanager
-        async def fake_begin():
-            yield mock_conn
-
         mock_engine = MagicMock()
-        mock_engine.begin = fake_begin
         mock_engine.dispose = AsyncMock()
 
         mock_gen_llm = MagicMock()
@@ -177,7 +169,7 @@ class TestAppAndLifespan:
         mock_llm_factory = MagicMock()
         mock_llm_factory.create.side_effect = [mock_gen_llm, mock_emb_llm]
 
-        mock_vecdb = MagicMock()
+        mock_vecdb = AsyncMock()
         mock_vecdb_factory = MagicMock()
         mock_vecdb_factory.create.return_value = mock_vecdb
 
@@ -202,10 +194,13 @@ class TestAppAndLifespan:
                     model_id=test_settings.EMBEDDING_MODEL_ID,
                     embedding_size=test_settings.EMBEDDING_MODEL_SIZE,
                 )
-                mock_vecdb.connect.assert_called_once()
-                mock_conn.run_sync.assert_awaited_once()
+                mock_vecdb_factory.create.assert_called_once_with(
+                    provider=test_settings.VEC_DB_BACKEND,
+                    engine=mock_engine,
+                )
+                mock_vecdb.connect.assert_awaited_once()
 
-            mock_vecdb.disconnect.assert_called_once()
+            mock_vecdb.disconnect.assert_awaited_once()
             mock_engine.dispose.assert_awaited_once()
 
     @pytest.mark.anyio
