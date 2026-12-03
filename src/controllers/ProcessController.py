@@ -1,8 +1,8 @@
 import logging
 import os
 
-from langchain_community.document_loaders import TextLoader
-from langchain_community.document_loaders import PyMuPDFLoader
+import pymupdf
+from langchain_core.documents import Document as LangChainDocument
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from models.enums.DataBaseEnum import DocumentTypeEnum
 from .BaseController import BaseController
@@ -12,6 +12,46 @@ from models.database import Document
 from core.exceptions import FileProcessingException, NotFoundException
 
 logger = logging.getLogger(__name__)
+
+
+class TextLoader:
+    """Lightweight plain-text document loader returning LangChain Document objects."""
+
+    def __init__(self, file_path: str, encoding: str = "utf-8"):
+        self.file_path = file_path
+        self.encoding = encoding
+
+    def load(self) -> list[LangChainDocument]:
+        with open(self.file_path, encoding=self.encoding) as f:
+            text = f.read()
+        return [
+            LangChainDocument(
+                page_content=text,
+                metadata={"source": self.file_path},
+            )
+        ]
+
+
+class PyMuPDFLoader:
+    """Lightweight PDF document loader backed by PyMuPDF returning LangChain Document objects."""
+
+    def __init__(self, file_path: str):
+        self.file_path = file_path
+
+    def load(self) -> list[LangChainDocument]:
+        with pymupdf.open(self.file_path) as pdf:
+            total_pages = len(pdf)
+            return [
+                LangChainDocument(
+                    page_content=page.get_text(),
+                    metadata={
+                        "source": self.file_path,
+                        "page": page_num,
+                        "total_pages": total_pages,
+                    },
+                )
+                for page_num, page in enumerate(pdf)
+            ]
 
 
 class ProcessController(BaseController):
